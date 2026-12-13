@@ -1,0 +1,444 @@
+// render.js — 캔버스 렌더링 (배경, 지형, 탱크, 포탄, 파티클)
+import { W, H, mulberry32, TANK_TYPES } from './sim.js';
+import { sfx } from './audio.js';
+
+export const COLORS = [
+  { main: '#3b82f6', dark: '#1e3a8a', light: '#93c5fd' },
+  { main: '#ef4444', dark: '#7f1d1d', light: '#fca5a5' },
+];
+
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+// 탱크 모양 (위치/기울기/포신 각도 반영). 미리보기에서도 재사용.
+export function drawTankShape(c, x, y, tilt, face, elev, col, type, dead) {
+  const accent = (TANK_TYPES[type] || TANK_TYPES.thunder).accent;
+  // 포신 (월드 기준 절대 각도)
+  const a = ((face > 0 ? elev : 180 - elev) * Math.PI) / 180;
+  c.strokeStyle = dead ? '#222' : '#1f2937';
+  c.lineWidth = 5;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(x, y - 16);
+  c.lineTo(x + Math.cos(a) * 24, y - 16 - Math.sin(a) * 24);
+  c.stroke();
+  if (type === 'trident' && !dead) {
+    const tx = x + Math.cos(a) * 24, ty = y - 16 - Math.sin(a) * 24;
+    c.fillStyle = accent;
+    c.beginPath();
+    c.arc(tx, ty, 3, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  c.save();
+  c.translate(x, y);
+  c.rotate(tilt);
+  // 궤도
+  c.fillStyle = '#262626';
+  roundRect(c, -17, -9, 34, 9, 4.5);
+  c.fill();
+  c.fillStyle = '#6b7280';
+  const wheelR = type === 'hopper' ? 3.6 : 3;
+  for (const k of [-12, -4, 4, 12]) {
+    c.beginPath();
+    c.arc(k, -4.5, wheelR, 0, Math.PI * 2);
+    c.fill();
+  }
+  // 차체
+  c.fillStyle = dead ? '#3f3f46' : col.main;
+  c.beginPath();
+  if (type === 'hopper') {
+    c.moveTo(-14, -9); c.lineTo(15, -9); c.lineTo(9, -16); c.lineTo(-12, -16);
+  } else {
+    c.moveTo(-15, -9); c.lineTo(15, -9); c.lineTo(11, -17); c.lineTo(-11, -17);
+  }
+  c.closePath();
+  c.fill();
+  c.strokeStyle = dead ? '#18181b' : col.dark;
+  c.lineWidth = 1.5;
+  c.stroke();
+  // 포인트 줄무늬
+  if (!dead) {
+    c.fillStyle = accent;
+    c.fillRect(-9, -13.5, 18, 2.2);
+  }
+  // 포탑
+  c.fillStyle = dead ? '#27272a' : col.dark;
+  c.beginPath();
+  c.arc(0, -16, 7, Math.PI, 0);
+  c.fill();
+  if (type === 'hopper' && !dead) {
+    c.strokeStyle = '#111';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(-5, -20); c.lineTo(-9, -30);
+    c.stroke();
+    c.fillStyle = accent;
+    c.beginPath();
+    c.arc(-9, -30, 2, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
+}
+
+export class Renderer {
+  constructor(canvas) {
+    this.cv = canvas;
+    canvas.width = W;
+    canvas.height = H;
+    this.ctx = canvas.getContext('2d');
+    this.bg = document.createElement('canvas');
+    this.bg.width = W;
+    this.bg.height = H;
+    this.tc = document.createElement('canvas');
+    this.tc.width = W;
+    this.tc.height = H;
+    this.tctx = this.tc.getContext('2d');
+    this.particles = [];
+    this.texts = [];
+    this.shake = 0;
+    this.time = 0;
+    this.clouds = [];
+    this.players = null;
+  }
+
+  reset(heights, players, seed) {
+    this.players = players;
+    this.particles = [];
+    this.texts = [];
+    this.shake = 0;
+    const rnd = mulberry32((seed + 12345) >>> 0);
+    this.drawBackground(rnd);
+    this.drawTerrain(heights, rnd);
+    this.clouds = Array.from({ length: 7 }, () => ({ x: rnd() * W, y: 30 + rnd() * 160, s: 0.6 + rnd() * 0.9 }));
+  }
+
+  drawBackground(rnd) {
+    const c = this.bg.getContext('2d');
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#3a8fd6');
+    g.addColorStop(0.55, '#a9d8f2');
+    g.addColorStop(1, '#fbe3c0');
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    // 해
+    const sx = W * (0.15 + rnd() * 0.7), sy = 80 + rnd() * 40;
+    const sg = c.createRadialGradient(sx, sy, 10, sx, sy, 120);
+    sg.addColorStop(0, 'rgba(255,250,220,1)');
+    sg.addColorStop(0.25, 'rgba(255,240,180,0.7)');
+    sg.addColorStop(1, 'rgba(255,240,180,0)');
+    c.fillStyle = sg;
+    c.fillRect(0, 0, W, H);
+    // 먼 산 두 겹
+    const layers = [
+      { col: '#a7c4d8', base: H * 0.48, amp: 70 },
+      { col: '#86a9c0', base: H * 0.58, amp: 55 },
+    ];
+    for (const L of layers) {
+      const ws = Array.from({ length: 4 }, (_, i) => ({ f: ((i + 1) * (1 + rnd()) * Math.PI * 2) / W, p: rnd() * 7, a: L.amp / (i + 1) }));
+      c.fillStyle = L.col;
+      c.beginPath();
+      c.moveTo(0, H);
+      for (let x = 0; x <= W; x += 4) {
+        let y = L.base;
+        for (const w of ws) y += w.a * Math.sin(w.f * x + w.p);
+        c.lineTo(x, y);
+      }
+      c.lineTo(W, H);
+      c.closePath();
+      c.fill();
+    }
+  }
+
+  drawTerrain(heights, rnd) {
+    const c = this.tctx;
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, W, H);
+    const g = c.createLinearGradient(0, H * 0.25, 0, H);
+    g.addColorStop(0, '#a87442');
+    g.addColorStop(0.5, '#7a4f2a');
+    g.addColorStop(1, '#3e2614');
+    c.fillStyle = g;
+    c.beginPath();
+    c.moveTo(0, H);
+    for (let x = 0; x < W; x++) c.lineTo(x, heights[x]);
+    c.lineTo(W, H);
+    c.closePath();
+    c.fill();
+    c.globalCompositeOperation = 'source-atop';
+    // 흙 질감
+    for (let i = 0; i < 2600; i++) {
+      c.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.13)' : 'rgba(255,230,190,0.10)';
+      const s = 1 + rnd() * 3;
+      c.fillRect(rnd() * W, H * 0.25 + rnd() * H * 0.75, s, s);
+    }
+    // 돌멩이
+    for (let i = 0; i < 70; i++) {
+      c.fillStyle = 'rgba(60,40,25,0.5)';
+      c.beginPath();
+      c.ellipse(rnd() * W, H * 0.4 + rnd() * H * 0.6, 3 + rnd() * 6, 2 + rnd() * 4, rnd() * 3, 0, Math.PI * 2);
+      c.fill();
+    }
+    // 잔디
+    c.lineJoin = 'round';
+    const grass = (w, col) => {
+      c.strokeStyle = col;
+      c.lineWidth = w;
+      c.beginPath();
+      c.moveTo(0, heights[0]);
+      for (let x = 1; x < W; x++) c.lineTo(x, heights[x]);
+      c.stroke();
+    };
+    grass(18, '#3f8f3a');
+    grass(8, '#5cb848');
+    grass(3, '#8ee070');
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  carve(x, y, r) {
+    const c = this.tctx;
+    c.globalCompositeOperation = 'source-atop';
+    c.fillStyle = 'rgba(35,18,8,0.6)';
+    c.beginPath();
+    c.arc(x, y, r + 5, 0, Math.PI * 2);
+    c.fill();
+    c.globalCompositeOperation = 'destination-out';
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  handleEvent(e) {
+    switch (e.type) {
+      case 'boom':
+        this.carve(e.x, e.y, e.r);
+        this.explosion(e.x, e.y, e.r);
+        this.shake = Math.min(16, 4 + e.r * 0.22);
+        sfx.boom(e.r);
+        break;
+      case 'fire':
+        for (let i = 0; i < 8; i++) this.particles.push({ type: 'smoke', x: e.x, y: e.y, vx: (Math.random() - 0.5) * 40, vy: -10 - Math.random() * 30, g: 0, life: 0.7, max: 0.7, size: 4 + Math.random() * 4 });
+        this.particles.push({ type: 'flash', x: e.x, y: e.y, r: 12, life: 0.1, max: 0.1 });
+        sfx.fire();
+        break;
+      case 'bounce':
+        for (let i = 0; i < 8; i++) this.particles.push({ type: 'dot', x: e.x, y: e.y, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 120, g: 400, life: 0.5, max: 0.5, size: 2.5, color: '#8b5a2b' });
+        sfx.bounce();
+        break;
+      case 'dmg':
+        this.texts.push({ x: e.x, y: e.y, text: `-${e.v}`, color: '#fff36b', life: 1.6, max: 1.6, big: e.v >= 250 });
+        break;
+      case 'fall':
+        this.texts.push({ x: Math.max(60, Math.min(W - 60, e.x)), y: H - 60, text: '추락!', color: '#ff6b6b', life: 2, max: 2, big: true });
+        break;
+      default:
+        break;
+    }
+  }
+
+  explosion(x, y, r) {
+    const P = this.particles;
+    P.push({ type: 'flash', x, y, r: r * 1.4, life: 0.18, max: 0.18 });
+    P.push({ type: 'ring', x, y, r0: r * 0.5, r1: r * 1.8, life: 0.4, max: 0.4 });
+    const n = Math.round(r * 0.6);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 60 + Math.random() * r * 5;
+      P.push({ type: 'dot', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: -40, life: 0.25 + Math.random() * 0.35, max: 0.6, size: 4 + Math.random() * 6, color: Math.random() < 0.5 ? '#ffb020' : '#ff5a1f' });
+    }
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI * (0.1 + Math.random() * 0.8), s = 120 + Math.random() * 260;
+      P.push({ type: 'dot', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 600, life: 0.8 + Math.random() * 0.7, max: 1.5, size: 2 + Math.random() * 3, color: Math.random() < 0.6 ? '#6b4423' : '#3f8f3a' });
+    }
+    for (let i = 0; i < 10; i++) {
+      P.push({ type: 'smoke', x: x + (Math.random() - 0.5) * r, y: y + (Math.random() - 0.5) * r * 0.6, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 40, g: 0, life: 1.2 + Math.random(), max: 2.2, size: r * 0.3 + Math.random() * r * 0.3 });
+    }
+  }
+
+  draw(snap, dt, opts = {}) {
+    this.time += dt;
+    const c = this.ctx;
+    c.save();
+    if (this.shake > 0.3) {
+      c.translate((Math.random() - 0.5) * this.shake * 2, (Math.random() - 0.5) * this.shake * 2);
+      this.shake = Math.max(0, this.shake - dt * 35);
+    }
+    c.drawImage(this.bg, 0, 0);
+
+    // 구름 (바람 방향으로 흐름)
+    for (const cl of this.clouds) {
+      cl.x += ((snap ? snap.w : 0) * 4 + 3) * cl.s * dt;
+      if (cl.x > W + 120) cl.x = -120;
+      if (cl.x < -120) cl.x = W + 120;
+      c.fillStyle = 'rgba(255,255,255,0.8)';
+      c.beginPath();
+      c.ellipse(cl.x, cl.y, 46 * cl.s, 16 * cl.s, 0, 0, Math.PI * 2);
+      c.ellipse(cl.x + 26 * cl.s, cl.y - 9 * cl.s, 28 * cl.s, 15 * cl.s, 0, 0, Math.PI * 2);
+      c.ellipse(cl.x - 24 * cl.s, cl.y - 5 * cl.s, 24 * cl.s, 12 * cl.s, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    c.drawImage(this.tc, 0, 0);
+    if (!snap) { c.restore(); return; }
+
+    // 탱크
+    snap.t.forEach((t, i) => this.drawTank(c, t, i, snap, opts));
+
+    // 포탄 꼬리
+    for (const p of snap.p) {
+      this.particles.push({ type: 'trail', x: p[0], y: p[1], vx: 0, vy: 0, g: 0, life: 0.45, max: 0.45, size: 3.5 });
+    }
+
+    this.updateParticles(c, dt);
+
+    // 포탄
+    for (const p of snap.p) {
+      c.fillStyle = '#111827';
+      c.beginPath();
+      c.arc(p[0], p[1], 5, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.7)';
+      c.beginPath();
+      c.arc(p[0] - 1.5, p[1] - 1.5, 1.7, 0, Math.PI * 2);
+      c.fill();
+      if (p[1] < 0) {
+        // 화면 위로 나간 포탄 표시
+        c.fillStyle = '#fde047';
+        c.beginPath();
+        c.moveTo(p[0], 4); c.lineTo(p[0] - 7, 16); c.lineTo(p[0] + 7, 16);
+        c.closePath();
+        c.fill();
+      }
+    }
+
+    // 떠오르는 텍스트
+    for (const tx of this.texts) {
+      tx.life -= dt;
+      tx.y -= 28 * dt;
+      const a = Math.max(0, Math.min(1, tx.life / 0.5));
+      c.globalAlpha = a;
+      c.font = `900 ${tx.big ? 30 : 22}px "Noto Sans KR", system-ui, sans-serif`;
+      c.textAlign = 'center';
+      c.lineWidth = 5;
+      c.strokeStyle = 'rgba(0,0,0,0.75)';
+      c.strokeText(tx.text, tx.x, tx.y);
+      c.fillStyle = tx.color;
+      c.fillText(tx.text, tx.x, tx.y);
+      c.globalAlpha = 1;
+    }
+    this.texts = this.texts.filter((t) => t.life > 0);
+    c.restore();
+  }
+
+  drawTank(c, t, i, snap, opts) {
+    const [x, y, face, elev, hp, , tilt, dead] = t;
+    if (y > H + 30) return;
+    const col = COLORS[i];
+    const pl = this.players ? this.players[i] : { name: '', type: 'thunder', maxHp: 1000 };
+    const isActive = snap.a === i && snap.ph === 'aim';
+
+    // 조준 가이드
+    if (isActive && !dead) {
+      const a = ((face > 0 ? elev : 180 - elev) * Math.PI) / 180;
+      c.save();
+      c.setLineDash([4, 6]);
+      c.strokeStyle = 'rgba(255,255,255,0.75)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(x + Math.cos(a) * 28, y - 16 - Math.sin(a) * 28);
+      c.lineTo(x + Math.cos(a) * 80, y - 16 - Math.sin(a) * 80);
+      c.stroke();
+      c.restore();
+    }
+
+    drawTankShape(c, x, y, tilt, face, elev, col, pl.type, dead);
+
+    if (dead && Math.random() < 0.15) {
+      this.particles.push({ type: 'smoke', x: x + (Math.random() - 0.5) * 10, y: y - 14, vx: (Math.random() - 0.5) * 10, vy: -25, g: 0, life: 1.4, max: 1.4, size: 5 });
+    }
+
+    // 이름 + 체력바
+    const label = opts.myIdx === i ? `${pl.name} (나)` : pl.name;
+    c.font = '700 13px "Noto Sans KR", system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.lineWidth = 4;
+    c.strokeStyle = 'rgba(0,0,0,0.6)';
+    c.strokeText(label, x, y - 50);
+    c.fillStyle = '#fff';
+    c.fillText(label, x, y - 50);
+    const bw = 44;
+    c.fillStyle = 'rgba(0,0,0,0.55)';
+    c.fillRect(x - bw / 2 - 1, y - 44, bw + 2, 7);
+    const ratio = Math.max(0, hp / pl.maxHp);
+    c.fillStyle = ratio > 0.5 ? '#4ade80' : ratio > 0.25 ? '#facc15' : '#f87171';
+    c.fillRect(x - bw / 2, y - 43, bw * ratio, 5);
+
+    // 차례 표시 화살표
+    if (isActive) {
+      const by = y - 72 + Math.sin(this.time * 6) * 4;
+      c.fillStyle = '#fde047';
+      c.strokeStyle = '#78350f';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(x, by + 10); c.lineTo(x - 8, by); c.lineTo(x + 8, by);
+      c.closePath();
+      c.fill();
+      c.stroke();
+    }
+  }
+
+  updateParticles(c, dt) {
+    const keep = [];
+    for (const p of this.particles) {
+      p.life -= dt;
+      if (p.life <= 0) continue;
+      keep.push(p);
+      const k = p.life / p.max;
+      if (p.vx !== undefined) {
+        p.vy += (p.g || 0) * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+      switch (p.type) {
+        case 'flash':
+          c.fillStyle = `rgba(255,250,210,${k})`;
+          c.beginPath();
+          c.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          c.fill();
+          break;
+        case 'ring':
+          c.strokeStyle = `rgba(255,220,150,${k * 0.9})`;
+          c.lineWidth = 4 * k + 1;
+          c.beginPath();
+          c.arc(p.x, p.y, p.r1 - (p.r1 - p.r0) * k, 0, Math.PI * 2);
+          c.stroke();
+          break;
+        case 'smoke':
+          c.fillStyle = `rgba(90,90,95,${k * 0.45})`;
+          c.beginPath();
+          c.arc(p.x, p.y, p.size * (1.8 - k), 0, Math.PI * 2);
+          c.fill();
+          break;
+        case 'trail':
+          c.fillStyle = `rgba(255,255,255,${k * 0.6})`;
+          c.beginPath();
+          c.arc(p.x, p.y, p.size * k, 0, Math.PI * 2);
+          c.fill();
+          break;
+        default:
+          c.globalAlpha = Math.min(1, k * 1.5);
+          c.fillStyle = p.color;
+          c.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          c.globalAlpha = 1;
+      }
+    }
+    this.particles = keep.length > 1500 ? keep.slice(-1500) : keep;
+  }
+}

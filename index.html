@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>탱크 듀얼 — 1:1 포격전</title>
+  <meta name="description" content="방을 만들고 코드를 공유해서 친구와 1:1로 겨루는 턴제 탱크 포격 웹게임" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💥</text></svg>" />
+</head>
+<body>
+  <div id="app">
+    <!-- 로비 -->
+    <section id="lobby" class="screen active">
+      <div class="lobby-card">
+        <h1 class="logo">TANK <span>DUEL</span></h1>
+        <p class="tagline">바람을 읽고, 각도를 맞추고, 한 방에 날려버리세요</p>
+
+        <label class="field">
+          <span>닉네임</span>
+          <input id="nameInput" maxlength="10" placeholder="닉네임을 입력하세요" autocomplete="off" />
+        </label>
+
+        <div class="field">
+          <span>탱크 선택</span>
+          <div id="tankList" class="tank-list"></div>
+        </div>
+
+        <div class="actions">
+          <button id="btnCreate" class="btn primary">방 만들기</button>
+          <div class="join-row">
+            <input id="codeInput" maxlength="5" placeholder="방 코드" autocomplete="off" />
+            <button id="btnJoin" class="btn">참가하기</button>
+          </div>
+          <button id="btnLocal" class="btn ghost">한 화면에서 2인 연습</button>
+        </div>
+        <p id="lobbyMsg" class="msg"></p>
+
+        <details class="howto">
+          <summary>조작법 / 규칙</summary>
+          <ul>
+            <li><b>← →</b> 이동 (연료 소모) · <b>↑ ↓</b> 각도 조절</li>
+            <li><b>스페이스</b> 누르고 있으면 파워 충전, 떼면 발사</li>
+            <li><b>1</b> 기본 포탄 · <b>2</b> 특수 포탄 (횟수 제한)</li>
+            <li>바람이 매 턴 바뀝니다. 화면 위쪽 바람 표시를 확인하세요.</li>
+            <li>상대 체력을 0으로 만들거나 맵 밖으로 떨어뜨리면 승리!</li>
+          </ul>
+        </details>
+      </div>
+    </section>
+
+    <!-- 대기실 -->
+    <section id="room" class="screen">
+      <div class="lobby-card">
+        <h2>대기실</h2>
+        <div class="code-box">
+          <span class="code-label">방 코드</span>
+          <span id="roomCode" class="code">-----</span>
+          <div class="code-btns">
+            <button id="btnCopyCode" class="btn small">코드 복사</button>
+            <button id="btnCopyLink" class="btn small">초대 링크 복사</button>
+          </div>
+        </div>
+        <div class="players">
+          <div class="player-slot p0"><span class="slot-tag">방장</span><span id="slot0">-</span></div>
+          <div class="vs">VS</div>
+          <div class="player-slot p1"><span class="slot-tag">도전자</span><span id="slot1">대기 중...</span></div>
+        </div>
+        <p id="roomStatus" class="msg"></p>
+        <div class="actions">
+          <button id="btnStart" class="btn primary" disabled>게임 시작</button>
+          <button id="btnLeaveRoom" class="btn ghost">나가기</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 게임 -->
+    <section id="game" class="screen">
+      <div id="stage">
+        <canvas id="cv"></canvas>
+        <div id="hudTop">
+          <div class="pbox p0" id="pbox0">
+            <div class="pname" id="p0name">-</div>
+            <div class="hpbar"><div class="hpfill" id="p0hp"></div></div>
+            <div class="hptext" id="p0hptext">-</div>
+          </div>
+          <div class="center-box">
+            <div id="turnInfo">-</div>
+            <div class="row">
+              <div class="wind"><span class="lbl">바람</span><span id="wind">-</span></div>
+              <div class="timer" id="timer">25</div>
+            </div>
+          </div>
+          <div class="pbox p1" id="pbox1">
+            <div class="pname" id="p1name">-</div>
+            <div class="hpbar"><div class="hpfill" id="p1hp"></div></div>
+            <div class="hptext" id="p1hptext">-</div>
+          </div>
+        </div>
+        <div id="banner"></div>
+        <div id="overlay" class="hidden">
+          <div class="ov-card">
+            <h2 id="ovTitle">-</h2>
+            <p id="ovSub"></p>
+            <div class="actions">
+              <button id="btnRematch" class="btn primary">다시 하기</button>
+              <button id="btnExit" class="btn ghost">로비로</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="hudBottom">
+        <div class="stat">
+          <span class="lbl">각도</span>
+          <span id="angleVal" class="big">45°</span>
+        </div>
+        <div class="power">
+          <span class="lbl">파워 <b id="powerVal">0</b></span>
+          <div class="powerbar">
+            <div id="powerFill"></div>
+            <div id="powerMark" title="지난 파워"></div>
+            <div class="ticks"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <span class="lbl">연료</span>
+          <div class="fuelbar"><div id="fuelFill"></div></div>
+        </div>
+        <div class="weapons">
+          <button id="wp0" class="wp">1 · 기본 포탄</button>
+          <button id="wp1" class="wp">2 · 특수</button>
+        </div>
+        <div id="touchPad">
+          <button data-key="left">◀</button>
+          <button data-key="up">▲</button>
+          <button data-key="down">▼</button>
+          <button data-key="right">▶</button>
+          <button data-key="fire" class="fire">발사</button>
+        </div>
+        <button id="btnQuit" class="btn ghost small">나가기</button>
+      </div>
+    </section>
+
+    <div id="toast"></div>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
