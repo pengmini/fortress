@@ -168,9 +168,12 @@ input:focus { border-color: var(--accent); }
 .wp.selected { border-color: var(--accent); background: #3b2a0a; color: #fde68a; }
 .wp:disabled { opacity: .4; cursor: not-allowed; }
 
-.wp.it { min-width: 120px; }
+.items { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wp.it { min-width: 118px; padding: 6px 10px; }
 .wp.it.selected { border-color: #e879f9; background: #3b0f45; color: #f5d0fe; }
 #itemBtns.hidden { display: none; }
+.shop-item .ic.teleport { background: #134e4a; color: #5eead4; }
+.shop-item .ic.heal { background: #14532d; color: #86efac; }
 
 /* 모드 선택 */
 .seg { display: flex; background: #0b1222; border: 1px solid var(--line); border-radius: 10px; padding: 4px; gap: 4px; }
@@ -196,8 +199,8 @@ input:focus { border-color: var(--accent); }
 .shop-col.p1 { border-color: var(--p1); }
 .shop-col .who { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; font-weight: 900; }
 .shop-col .pts { color: #fde047; font-size: 20px; }
-.shop-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; background: #111a2e; margin-bottom: 8px; }
-.shop-item .ic { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; flex: none; }
+.shop-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; background: #111a2e; margin-bottom: 6px; }
+.shop-item .ic { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; flex: none; }
 .shop-item .ic.double { background: #0c4a6e; color: #7dd3fc; }
 .shop-item .ic.amp { background: #581c87; color: #f0abfc; }
 .shop-item .txt { flex: 1; min-width: 0; }
@@ -235,6 +238,7 @@ input:focus { border-color: var(--accent); }
   .power { flex-basis: 260px; }
   .weapons { flex-direction: row; }
   .wp.it { min-width: 0; }
+  .items { grid-template-columns: repeat(4, auto); }
   .wp { min-width: 0; }
 }
 @media (max-width: 520px) {

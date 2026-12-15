@@ -1,5 +1,5 @@
 // render.js — 캔버스 렌더링 (배경, 지형, 탱크, 포탄, 파티클)
-import { W, H, mulberry32, TANK_TYPES } from './sim.js';
+import { W, H, mulberry32, TANK_TYPES, ITEMS } from './sim.js';
 import { sfx } from './audio.js';
 
 export const COLORS = [
@@ -253,8 +253,25 @@ export class Renderer {
         for (let i = 0; i < 14; i++) this.particles.push({ type: 'dot', x: e.x, y: e.y - 30, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 260, g: 600, life: 1, max: 1, size: 3 + Math.random() * 3, color: Math.random() < 0.5 ? '#6b7280' : '#c084fc' });
         this.texts.push({ x: e.x, y: e.y - 90, text: '타워 파괴', color: '#e5e7eb', life: 1.4, max: 1.4, big: false });
         break;
-      case 'itemUsed':
-        this.texts.push({ x: e.x, y: e.y - 14, text: e.key === 'double' ? '더블!' : '증폭!', color: e.key === 'double' ? '#7dd3fc' : '#f0abfc', life: 1.3, max: 1.3, big: true });
+      case 'itemUsed': {
+        const colors = { double: '#7dd3fc', amp: '#f0abfc', teleport: '#5eead4', heal: '#86efac' };
+        this.texts.push({ x: e.x, y: e.y - 14, text: `${ITEMS[e.key] ? ITEMS[e.key].label : ''}!`, color: colors[e.key] || '#fff', life: 1.3, max: 1.3, big: true });
+        break;
+      }
+      case 'teleport':
+        this.sparkle(e.fx, e.fy - 10, 24, ['#5eead4', '#99f6e4']);
+        this.sparkle(e.x, e.y - 10, 30, ['#5eead4', '#99f6e4']);
+        this.particles.push({ type: 'ring', x: e.x, y: e.y - 10, r0: 4, r1: 60, life: 0.5, max: 0.5, color: '94,234,212' });
+        this.texts.push({ x: e.x, y: e.y - 60, text: '순간이동!', color: '#5eead4', life: 1.5, max: 1.5, big: true });
+        sfx.teleport();
+        break;
+      case 'teleFail':
+        this.texts.push({ x: W / 2, y: H / 2, text: '순간이동 실패 (맵 밖)', color: '#e5e7eb', life: 1.6, max: 1.6, big: false });
+        break;
+      case 'heal':
+        this.sparkle(e.x, e.y + 20, 26, ['#86efac', '#4ade80', '#bbf7d0']);
+        this.texts.push({ x: e.x, y: e.y, text: `+${e.v}`, color: '#86efac', life: 1.6, max: 1.6, big: true });
+        sfx.heal();
         break;
       case 'fall':
         this.texts.push({ x: Math.max(60, Math.min(W - 60, e.x)), y: H - 60, text: '추락!', color: '#ff6b6b', life: 2, max: 2, big: true });
@@ -264,10 +281,10 @@ export class Renderer {
     }
   }
 
-  sparkle(x, y, n) {
+  sparkle(x, y, n, palette = ['#f0abfc', '#c084fc']) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
-      this.particles.push({ type: 'dot', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 60, life: 0.5 + Math.random() * 0.5, max: 1, size: 2 + Math.random() * 3, color: Math.random() < 0.5 ? '#f0abfc' : '#c084fc' });
+      this.particles.push({ type: 'dot', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 60, life: 0.5 + Math.random() * 0.5, max: 1, size: 2 + Math.random() * 3, color: palette[Math.floor(Math.random() * palette.length)] });
     }
   }
 
@@ -378,8 +395,8 @@ export class Renderer {
     for (const p of snap.p) {
       if (p[2]) {
         const g = c.createRadialGradient(p[0], p[1], 2, p[0], p[1], 14);
-        g.addColorStop(0, 'rgba(240,171,252,0.9)');
-        g.addColorStop(1, 'rgba(192,38,211,0)');
+        g.addColorStop(0, p[2] === 2 ? 'rgba(153,246,228,0.95)' : 'rgba(240,171,252,0.9)');
+        g.addColorStop(1, p[2] === 2 ? 'rgba(20,184,166,0)' : 'rgba(192,38,211,0)');
         c.fillStyle = g;
         c.beginPath();
         c.arc(p[0], p[1], 14, 0, Math.PI * 2);
@@ -512,7 +529,7 @@ export class Renderer {
           c.fill();
           break;
         case 'trail':
-          c.fillStyle = p.amp ? `rgba(240,171,252,${k * 0.7})` : `rgba(255,255,255,${k * 0.6})`;
+          c.fillStyle = p.amp === 2 ? `rgba(94,234,212,${k * 0.7})` : p.amp ? `rgba(240,171,252,${k * 0.7})` : `rgba(255,255,255,${k * 0.6})`;
           c.beginPath();
           c.arc(p.x, p.y, p.size * k, 0, Math.PI * 2);
           c.fill();

@@ -5,6 +5,7 @@ import { Net } from './net.js';
 import { initAudio, sfx } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
+const ITEM_ICONS = { double: '×2', amp: '↑', teleport: '⇄', heal: '+' };
 
 const state = {
   mode: null, // 'host' | 'guest' | 'local'
@@ -393,7 +394,7 @@ function buildShop(info) {
     let html = `<div class="who"><span>${escapeName(info.players[p].name)}</span><span class="pts" id="shop${p}pts">1000P</span></div>`;
     for (const key of ITEM_KEYS) {
       const it = ITEMS[key];
-      html += `<div class="shop-item"><div class="ic ${key}">${key === 'double' ? '×2' : '↑'}</div>` +
+      html += `<div class="shop-item"><div class="ic ${key}">${ITEM_ICONS[key]}</div>` +
         `<div class="txt"><div class="nm">${it.label}<small>${it.price}P</small></div><div class="ds">${it.desc}</div></div>` +
         `<div class="cnt"><button data-a="sell" data-key="${key}">−</button><b id="shop${p}${key}">0</b><button data-a="buy" data-key="${key}">+</button></div></div>`;
     }
@@ -432,8 +433,29 @@ function useItem(key) {
   if (state.mode === 'guest') state.net && state.net.send({ k: 'item', key });
   else if (state.sim) state.sim.useItem(state.mode === 'local' ? state.sim.active : 0, key);
 }
-$('itDouble').onclick = (e) => { e.currentTarget.blur(); useItem('double'); };
-$('itAmp').onclick = (e) => { e.currentTarget.blur(); useItem('amp'); };
+
+// 게임 화면 아래 아이템 버튼 (키 3,4,5,6)
+ITEM_KEYS.forEach((key, k) => {
+  const b = document.createElement('button');
+  b.className = 'wp it';
+  b.id = `it_${key}`;
+  b.title = ITEMS[key].desc;
+  b.onclick = (e) => { e.currentTarget.blur(); useItem(key); };
+  $('itemBtns').appendChild(b);
+});
+
+function updateItemButtons(snap) {
+  const vi = viewIdx(snap);
+  const inv = snap.inv[vi];
+  const sel = snap.t[vi][10];
+  const myTurn = snap.a === vi && snap.ph === 'aim';
+  ITEM_KEYS.forEach((key, k) => {
+    const b = $(`it_${key}`);
+    setText(`it_${key}`, `${k + 3} · ${ITEMS[key].label} ×${inv[k]}`);
+    b.classList.toggle('selected', sel === k + 1);
+    b.disabled = sel !== k + 1 && (inv[k] <= 0 || (myTurn && snap.il === 1));
+  });
+}
 
 /* ---------------- 입력 ---------------- */
 const KEYMAP = {
@@ -465,10 +487,9 @@ window.addEventListener('keydown', (e) => {
     selectWeapon(0);
   } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
     selectWeapon(1);
-  } else if (e.code === 'Digit3' || e.code === 'Numpad3') {
-    useItem('double');
-  } else if (e.code === 'Digit4' || e.code === 'Numpad4') {
-    useItem('amp');
+  } else {
+    const m = /^(?:Digit|Numpad)([3-6])$/.exec(e.code);
+    if (m) useItem(ITEM_KEYS[Number(m[1]) - 3]);
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -554,17 +575,7 @@ function updateHud(snap) {
   $('timer').classList.toggle('warn', snap.ph === 'aim' && tm <= 5);
 
   updateShop(snap);
-  if (snap.m) {
-    const vi0 = viewIdx(snap);
-    const inv = snap.inv[vi0];
-    const sel = snap.t[vi0][10];
-    setText('itDouble', `3 · 더블 ×${inv[0]}`);
-    setText('itAmp', `4 · 증폭 ×${inv[1]}`);
-    $('itDouble').classList.toggle('selected', sel === 1);
-    $('itAmp').classList.toggle('selected', sel === 2);
-    $('itDouble').disabled = inv[0] <= 0 && sel !== 1;
-    $('itAmp').disabled = inv[1] <= 0 && sel !== 2;
-  }
+  if (snap.m) updateItemButtons(snap);
 
   let turnText;
   if (snap.ph === 'shop') turnText = '아이템 구매 중';

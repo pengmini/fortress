@@ -52,6 +52,8 @@ export const sfx = {
   bounce() { tone(500, 0.12, 0.15, 'triangle', 250); },
   amp() { tone(400, 0.3, 0.15, 'sawtooth', 1200); },
   tower() { [440, 660, 990].forEach((f, i) => setTimeout(() => tone(f, 0.2, 0.1, 'sine'), i * 90)); },
+  teleport() { tone(1500, 0.35, 0.12, 'sine', 200); setTimeout(() => tone(300, 0.3, 0.1, 'sine', 1400), 120); },
+  heal() { [523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.18, 0.1, 'sine'), i * 80)); },
   buy() { tone(880, 0.08, 0.1, 'square'); setTimeout(() => tone(1320, 0.1, 0.08, 'square'), 70); },
   turn() { tone(660, 0.1, 0.12, 'triangle'); setTimeout(() => tone(880, 0.12, 0.12, 'triangle'), 110); },
   win() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.25, 0.15, 'triangle'), i * 130)); },

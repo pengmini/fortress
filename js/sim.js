@@ -29,8 +29,12 @@ export const SHOP_TIME = 25;
 export const ITEMS = {
   double: { label: '더블', price: 400, desc: '이번 턴에 포탄을 두 번 연속 발사' },
   amp: { label: '증폭', price: 300, desc: '이번 턴 포탄 데미지 1.5배' },
+  teleport: { label: '순간이동', price: 300, desc: '쏜 포탄이 떨어진 곳으로 탱크 이동 (데미지 없음)' },
+  heal: { label: '체력회복', price: 300, desc: '즉시 HP +300 회복 (그 턴에 발사도 가능)' },
 };
-export const ITEM_KEYS = ['double', 'amp'];
+export const ITEM_KEYS = ['double', 'amp', 'teleport', 'heal'];
+export const HEAL_AMOUNT = 300;
+const emptyInv = () => Object.fromEntries(ITEM_KEYS.map((k) => [k, 0]));
 const TOWER_FIELD_R = 32;
 const TOWER_FIELD_H = 60; // 땅에서 증폭 구체까지 높이
 const TOWER_LIFE = 4; // 턴
@@ -119,7 +123,8 @@ export class Sim {
     this.active = this.rnd() < 0.5 ? 0 : 1;
     // 아이템전: 상점 단계부터 시작
     this.points = [START_POINTS, START_POINTS];
-    this.inv = [{ double: 0, amp: 0 }, { double: 0, amp: 0 }];
+    this.inv = [emptyInv(), emptyInv()];
+    this.itemLock = false; // 이번 턴에 이미 아이템(회복)을 썼는지
     this.ready = [false, false];
     this.shopTimer = SHOP_TIME;
     this.towers = [];
@@ -181,8 +186,20 @@ export class Sim {
   useItem(p, key) {
     if (p !== this.active || this.phase !== 'aim' || this.charging || !ITEMS[key]) return;
     const t = this.tanks[p];
-    if (t.item === key) t.item = null;
-    else if (this.inv[p][key] > 0) t.item = key;
+    if (t.item === key) { t.item = null; return; }
+    if (this.itemLock || this.inv[p][key] <= 0) return;
+    if (key === 'heal') {
+      // 즉시 사용
+      if (t.hp >= t.maxHp) return;
+      const before = t.hp;
+      t.hp = Math.min(t.maxHp, t.hp + HEAL_AMOUNT);
+      this.inv[p].heal--;
+      t.item = null;
+      this.itemLock = true;
+      this.events.push({ type: 'heal', p, x: Math.round(t.x), y: t.y - 40, v: t.hp - before });
+      return;
+    }
+    t.item = key;
   }
 
   spawnTower() {
@@ -339,7 +356,9 @@ export class Sim {
   fire() {
     const i = this.active;
     const t = this.tanks[i];
-    const key = t.weapon === 1 && t.uses > 0 ? TANK_TYPES[t.type].special : 'normal';
+    const tele = t.item === 'teleport' && this.inv[i].teleport > 0;
+    // 순간이동탄은 특수탄을 쓰지 않음
+    const key = !tele && t.weapon === 1 && t.uses > 0 ? TANK_TYPES[t.type].special : 'normal';
     if (key !== 'normal') t.uses--;
     const power = this.power;
     this.lastPower[i] = Math.round(power * 10) / 10;
@@ -352,14 +371,14 @@ export class Sim {
       this.events.push({ type: 'itemUsed', p: i, key: t.item, x: Math.round(t.x), y: t.y - 62 });
     }
     t.item = null;
-    this.launch(i, key, power, mul);
+    this.launch(i, key, power, mul, tele);
     if (twice) this.pending.push({ delay: 0.45, p: i, key, power, mul });
     this.charging = false;
     this.phase = 'flying';
     t.weapon = 0;
   }
 
-  launch(i, key, power, mul) {
+  launch(i, key, power, mul, tele = false) {
     const t = this.tanks[i];
     const w = WEAPONS[key];
     const speed = power * SPEED_PER_POWER;
@@ -372,7 +391,7 @@ export class Sim {
       const r = ((base + o) * Math.PI) / 180;
       this.projectiles.push({
         x: ox, y: oy, vx: Math.cos(r) * speed, vy: -Math.sin(r) * speed,
-        key, owner: i, age: 0, bounces: w.bounces || 0, mul, hitTowers: [],
+        key, owner: i, age: 0, bounces: tele ? 0 : w.bounces || 0, mul, hitTowers: [], tele,
       });
     }
     this.events.push({ type: 'fire', x: Math.round(ox), y: Math.round(oy), p: i, key });
@@ -392,6 +411,17 @@ export class Sim {
         p.x += p.vx * h;
         p.y += p.vy * h;
         p.age += h;
+        // 순간이동탄: 땅에 닿으면 그 자리로 이동 (탱크/타워는 통과)
+        if (p.tele) {
+          if (tr.solid(p.x, p.y)) {
+            this.teleportTo(p.owner, p.x, p.y);
+            alive = false;
+          } else if (p.y > H + 60 || p.x < -600 || p.x > W + 600) {
+            this.events.push({ type: 'teleFail', p: p.owner });
+            alive = false;
+          }
+          continue;
+        }
         // 탱크 직격
         for (let ti = 0; ti < this.tanks.length; ti++) {
           const t = this.tanks[ti];
@@ -442,6 +472,21 @@ export class Sim {
     this.projectiles = keep;
   }
 
+  teleportTo(i, px, py) {
+    const t = this.tanks[i];
+    const tr = this.terrain;
+    const x = Math.max(10, Math.min(W - 10, Math.round(px)));
+    let y = Math.min(H - 1, Math.round(py));
+    if (!tr.solid(x, y)) y = tr.groundBelow(x, y);
+    while (y > 0 && tr.solid(x, y - 1)) y--; // 표면으로 올라오기
+    const from = { x: Math.round(t.x), y: t.y };
+    t.x = x;
+    t.y = y;
+    t.vy = 0;
+    this.updateTilt(t);
+    this.events.push({ type: 'teleport', p: i, fx: from.x, fy: from.y, x, y });
+  }
+
   explode(x, y, key, mul = 1) {
     const w = WEAPONS[key];
     const cx = Math.round(x);
@@ -484,6 +529,7 @@ export class Sim {
     t.weapon = 0;
     t.item = null;
     this.tanks[1 - this.active].item = null;
+    this.itemLock = false;
     // 증폭 타워 수명 / 랜덤 등장 (아이템전만)
     if (this.towers.length) {
       for (const tw of this.towers) tw.left--;
@@ -506,10 +552,11 @@ export class Sim {
   snapshot() {
     const r1 = (v) => Math.round(v * 10) / 10;
     return {
-      t: this.tanks.map((t) => [r1(t.x), t.y, t.face, r1(t.elev), t.hp, Math.round(t.fuel), Math.round(t.tilt * 100) / 100, t.dead ? 1 : 0, t.weapon, t.uses, t.item === 'double' ? 1 : t.item === 'amp' ? 2 : 0]),
-      p: this.projectiles.map((p) => [r1(p.x), r1(p.y), p.mul > 1 ? 1 : 0]),
+      t: this.tanks.map((t) => [r1(t.x), t.y, t.face, r1(t.elev), t.hp, Math.round(t.fuel), Math.round(t.tilt * 100) / 100, t.dead ? 1 : 0, t.weapon, t.uses, ITEM_KEYS.indexOf(t.item) + 1]),
+      p: this.projectiles.map((p) => [r1(p.x), r1(p.y), p.tele ? 2 : p.mul > 1 ? 1 : 0]),
       m: this.mode === 'items' ? 1 : 0,
-      inv: this.inv.map((v) => [v.double, v.amp]),
+      il: this.itemLock ? 1 : 0,
+      inv: this.inv.map((v) => ITEM_KEYS.map((k) => v[k])),
       pts: this.points,
       rd: this.ready.map((r) => (r ? 1 : 0)),
       st: r1(Math.max(0, this.shopTimer)),
