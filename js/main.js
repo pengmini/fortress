@@ -1,5 +1,5 @@
 // main.js — 화면 전환, 입력, 네트워크, 게임 루프
-import { Sim, TANK_TYPES, WEAPONS, DT } from './sim.js';
+import { Sim, TANK_TYPES, WEAPONS, DT, ITEMS, ITEM_KEYS } from './sim.js';
 import { Renderer, drawTankShape, COLORS } from './render.js';
 import { Net } from './net.js';
 import { initAudio, sfx } from './audio.js';
@@ -21,6 +21,7 @@ const state = {
   input: { left: false, right: false, up: false, down: false, fire: false },
   acc: 0,
   last: performance.now(),
+  gameMode: localStorage.getItem('td_mode') === 'noitems' ? 'noitems' : 'items',
 };
 
 const me = {
@@ -86,6 +87,27 @@ function buildTankList() {
   }
 }
 
+/* ---------------- 게임 모드 (아이템전 / 노템전) ---------------- */
+function renderModeSegs() {
+  for (const id of ['lobbyModeSeg', 'roomModeSeg']) {
+    $(id).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.gameMode));
+  }
+  $('roomModeSeg').classList.toggle('locked', state.mode === 'guest');
+}
+function setGameMode(mode, fromRoom) {
+  if (fromRoom && state.mode !== 'host') return; // 참가자는 변경 불가
+  state.gameMode = mode === 'noitems' ? 'noitems' : 'items';
+  localStorage.setItem('td_mode', state.gameMode);
+  renderModeSegs();
+  if (state.mode === 'host' && state.net) state.net.send({ k: 'room', mode: state.gameMode });
+}
+$('lobbyModeSeg').querySelectorAll('button').forEach((b) => (b.onclick = () => setGameMode(b.dataset.mode, false)));
+$('roomModeSeg').querySelectorAll('button').forEach((b) => (b.onclick = () => setGameMode(b.dataset.mode, true)));
+
+function modeLabel(m) {
+  return m === 'noitems' ? '노템전' : '아이템전';
+}
+
 function readName() {
   const v = $('nameInput').value.trim();
   me.name = escapeName(v || '플레이어' + Math.floor(Math.random() * 900 + 100));
@@ -112,7 +134,10 @@ function newNet() {
   if (state.net) state.net.destroy();
   const net = new Net();
   state.net = net;
-  net.on('open', () => net.send({ k: 'hello', name: me.name, tank: me.tank }));
+  net.on('open', () => {
+    net.send({ k: 'hello', name: me.name, tank: me.tank });
+    if (state.mode === 'host') net.send({ k: 'room', mode: state.gameMode });
+  });
   net.on('data', onData);
   net.on('close', onDisconnect);
   return net;
@@ -186,12 +211,13 @@ function updateRoom() {
   const guest = isHost ? state.opp : me;
   $('slot0').textContent = host ? `${host.name} · ${tankLabel(host.tank)}` : '-';
   $('slot1').textContent = guest ? `${guest.name} · ${tankLabel(guest.tank)}` : '대기 중...';
+  renderModeSegs();
   $('btnStart').style.display = isHost ? '' : 'none';
   $('btnStart').disabled = !(isHost && state.opp);
   const st = $('roomStatus');
   st.classList.add('ok');
   if (isHost) st.textContent = state.opp ? '상대가 들어왔어요! 게임을 시작하세요.' : '친구에게 방 코드를 알려주세요.';
-  else st.textContent = state.opp ? '방장이 게임을 시작하기를 기다리는 중...' : '방장 정보를 받는 중...';
+  else st.textContent = state.opp ? `방장이 게임을 시작하기를 기다리는 중... (${modeLabel(state.gameMode)})` : '방장 정보를 받는 중...';
 }
 
 function inviteLink() {
@@ -218,6 +244,17 @@ function onData(m) {
       state.opp = { name: escapeName(m.name), tank: TANK_TYPES[m.tank] ? m.tank : 'thunder' };
       if (document.getElementById('room').classList.contains('active')) updateRoom();
       if (state.mode === 'host') toast(`${state.opp.name} 님이 들어왔어요!`);
+      break;
+    case 'room':
+      if (state.mode !== 'guest') return;
+      state.gameMode = m.mode === 'noitems' ? 'noitems' : 'items';
+      if ($('room').classList.contains('active')) updateRoom();
+      break;
+    case 'shop':
+      if (state.mode === 'host' && state.sim) state.sim.shopAction(1, m.a, m.key);
+      break;
+    case 'item':
+      if (state.mode === 'host' && state.sim) state.sim.useItem(1, m.key);
       break;
     case 'full':
       leaveToLobby('방이 이미 가득 찼어요.');
@@ -305,7 +342,7 @@ function hostStartGame() {
       { name: state.opp.name, tank: state.opp.tank },
     ];
   }
-  state.sim = new Sim({ seed, players });
+  state.sim = new Sim({ seed, players, mode: state.gameMode });
   const info = state.sim.info();
   if (state.mode === 'host') state.net.send({ k: 'start', info, heights: state.sim.heights, seed });
   startGameView(info, state.sim.heights, seed, 0);
@@ -329,9 +366,74 @@ function startGameView(info, heights, seed, myIdx) {
     const tag = state.mode !== 'local' && i === myIdx ? ' (나)' : '';
     $(`p${i}name`).textContent = `${p.name}${tag} · ${tankLabel(p.type)}`;
   }
+  $('itemBtns').classList.toggle('hidden', info.mode !== 'items');
+  buildShop(info);
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   show('game');
 }
+
+/* ---------------- 아이템 상점 ---------------- */
+function shopPlayers() {
+  return state.mode === 'local' ? [0, 1] : [state.myIdx];
+}
+
+function shopAction(p, a, key) {
+  if (state.mode === 'guest') state.net && state.net.send({ k: 'shop', a, key });
+  else if (state.sim) state.sim.shopAction(p, a, key);
+  if (a === 'buy') sfx.buy();
+}
+
+function buildShop(info) {
+  const cols = $('shopCols');
+  cols.innerHTML = '';
+  if (info.mode !== 'items') return;
+  for (const p of shopPlayers()) {
+    const col = document.createElement('div');
+    col.className = `shop-col p${p}`;
+    let html = `<div class="who"><span>${escapeName(info.players[p].name)}</span><span class="pts" id="shop${p}pts">1000P</span></div>`;
+    for (const key of ITEM_KEYS) {
+      const it = ITEMS[key];
+      html += `<div class="shop-item"><div class="ic ${key}">${key === 'double' ? '×2' : '↑'}</div>` +
+        `<div class="txt"><div class="nm">${it.label}<small>${it.price}P</small></div><div class="ds">${it.desc}</div></div>` +
+        `<div class="cnt"><button data-a="sell" data-key="${key}">−</button><b id="shop${p}${key}">0</b><button data-a="buy" data-key="${key}">+</button></div></div>`;
+    }
+    html += `<button class="btn primary" id="shop${p}ready">준비 완료</button>`;
+    col.innerHTML = html;
+    col.querySelectorAll('.cnt button').forEach((b) => (b.onclick = () => shopAction(p, b.dataset.a, b.dataset.key)));
+    col.querySelector(`#shop${p}ready`).onclick = () => shopAction(p, 'ready');
+    cols.appendChild(col);
+  }
+}
+
+function updateShop(snap) {
+  const open = snap.ph === 'shop';
+  $('shop').classList.toggle('hidden', !open);
+  if (!open) return;
+  setText('shopTimer', Math.ceil(snap.st));
+  for (const p of shopPlayers()) {
+    if (!$(`shop${p}pts`)) continue;
+    setText(`shop${p}pts`, `${snap.pts[p]}P`);
+    const ready = !!snap.rd[p];
+    ITEM_KEYS.forEach((key, k) => {
+      setText(`shop${p}${key}`, snap.inv[p][k]);
+      const col = $(`shop${p}${key}`).parentElement;
+      col.querySelector('[data-a="buy"]').disabled = ready || snap.pts[p] < ITEMS[key].price;
+      col.querySelector('[data-a="sell"]').disabled = ready || snap.inv[p][k] <= 0;
+    });
+    const rb = $(`shop${p}ready`);
+    setText(`shop${p}ready`, ready ? '준비 완료됨 (취소하려면 클릭)' : '준비 완료');
+    rb.classList.toggle('done', ready);
+  }
+  if (state.mode === 'local') setText('shopOpp', '두 플레이어 모두 준비 완료를 누르면 시작해요.');
+  else setText('shopOpp', snap.rd[1 - state.myIdx] ? '상대: 준비 완료!' : '상대가 아이템을 고르는 중...');
+}
+
+function useItem(key) {
+  if (state.mode === 'guest') state.net && state.net.send({ k: 'item', key });
+  else if (state.sim) state.sim.useItem(state.mode === 'local' ? state.sim.active : 0, key);
+}
+$('itDouble').onclick = (e) => { e.currentTarget.blur(); useItem('double'); };
+$('itAmp').onclick = (e) => { e.currentTarget.blur(); useItem('amp'); };
 
 /* ---------------- 입력 ---------------- */
 const KEYMAP = {
@@ -363,6 +465,10 @@ window.addEventListener('keydown', (e) => {
     selectWeapon(0);
   } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
     selectWeapon(1);
+  } else if (e.code === 'Digit3' || e.code === 'Numpad3') {
+    useItem('double');
+  } else if (e.code === 'Digit4' || e.code === 'Numpad4') {
+    useItem('amp');
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -447,8 +553,22 @@ function updateHud(snap) {
   setText('timer', snap.ph === 'aim' ? tm : '·');
   $('timer').classList.toggle('warn', snap.ph === 'aim' && tm <= 5);
 
+  updateShop(snap);
+  if (snap.m) {
+    const vi0 = viewIdx(snap);
+    const inv = snap.inv[vi0];
+    const sel = snap.t[vi0][10];
+    setText('itDouble', `3 · 더블 ×${inv[0]}`);
+    setText('itAmp', `4 · 증폭 ×${inv[1]}`);
+    $('itDouble').classList.toggle('selected', sel === 1);
+    $('itAmp').classList.toggle('selected', sel === 2);
+    $('itDouble').disabled = inv[0] <= 0 && sel !== 1;
+    $('itAmp').disabled = inv[1] <= 0 && sel !== 2;
+  }
+
   let turnText;
-  if (snap.ph === 'over') turnText = '게임 종료';
+  if (snap.ph === 'shop') turnText = '아이템 구매 중';
+  else if (snap.ph === 'over') turnText = '게임 종료';
   else if (state.mode === 'local') turnText = `플레이어 ${snap.a + 1} 차례`;
   else turnText = snap.a === state.myIdx ? '내 차례!' : '상대 차례';
   setText('turnInfo', turnText);
@@ -554,6 +674,7 @@ function frame(now) {
 /* ---------------- 초기화 ---------------- */
 $('nameInput').value = me.name;
 buildTankList();
+renderModeSegs();
 const params = new URLSearchParams(location.search);
 const roomParam = (params.get('room') || '').toUpperCase().slice(0, 5);
 if (roomParam) {

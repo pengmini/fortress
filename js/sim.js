@@ -24,6 +24,17 @@ export const TANK_TYPES = {
   hopper: { name: '호퍼', desc: '기동형 · 지형에 튕기는 바운스탄', hp: 880, fuel: 170, special: 'bounce', uses: 3, accent: '#4ade80' },
 };
 
+export const START_POINTS = 1000;
+export const SHOP_TIME = 25;
+export const ITEMS = {
+  double: { label: '더블', price: 400, desc: '이번 턴에 포탄을 두 번 연속 발사' },
+  amp: { label: '증폭', price: 300, desc: '이번 턴 포탄 데미지 1.5배' },
+};
+export const ITEM_KEYS = ['double', 'amp'];
+const TOWER_FIELD_R = 32;
+const TOWER_FIELD_H = 60; // 땅에서 증폭 구체까지 높이
+const TOWER_LIFE = 4; // 턴
+
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -88,8 +99,9 @@ export class Terrain {
 }
 
 export class Sim {
-  constructor({ seed, players }) {
+  constructor({ seed, players, mode = 'items' }) {
     this.seed = seed;
+    this.mode = mode === 'noitems' ? 'noitems' : 'items';
     this.rnd = mulberry32(seed ^ 0x9e3779b9);
     this.heights = generateHeights(seed);
     this.terrain = new Terrain(this.heights);
@@ -101,11 +113,19 @@ export class Sim {
         name: p.name, type, x, y: this.terrain.groundBelow(x, 0), vy: 0,
         face: i === 0 ? 1 : -1, elev: 45,
         hp: T.hp, maxHp: T.hp, fuel: T.fuel, maxFuel: T.fuel, uses: T.uses,
-        weapon: 0, dead: false, fell: false, falling: false, tilt: 0,
+        weapon: 0, item: null, dead: false, fell: false, falling: false, tilt: 0,
       };
     });
     this.active = this.rnd() < 0.5 ? 0 : 1;
-    this.phase = 'aim'; // aim | flying | settle | over
+    // 아이템전: 상점 단계부터 시작
+    this.points = [START_POINTS, START_POINTS];
+    this.inv = [{ double: 0, amp: 0 }, { double: 0, amp: 0 }];
+    this.ready = [false, false];
+    this.shopTimer = SHOP_TIME;
+    this.towers = [];
+    this.towerId = 0;
+    this.pending = []; // 더블: 두 번째 발사 대기
+    this.phase = this.mode === 'items' ? 'shop' : 'aim'; // shop | aim | flying | settle | over
     this.timer = TURN_TIME;
     this.power = 0;
     this.charging = false;
@@ -123,6 +143,7 @@ export class Sim {
 
   info() {
     return {
+      mode: this.mode,
       players: this.tanks.map((t) => ({ name: t.name, type: t.type, maxHp: t.maxHp, maxFuel: t.maxFuel })),
     };
   }
@@ -143,9 +164,66 @@ export class Sim {
     t.weapon = slot === 1 ? 1 : 0;
   }
 
+  shopAction(p, a, key) {
+    if (this.phase !== 'shop' || (p !== 0 && p !== 1)) return;
+    if (a === 'ready') { this.ready[p] = !this.ready[p]; return; }
+    const it = ITEMS[key];
+    if (!it || this.ready[p]) return;
+    if (a === 'buy' && this.points[p] >= it.price) {
+      this.points[p] -= it.price;
+      this.inv[p][key]++;
+    } else if (a === 'sell' && this.inv[p][key] > 0) {
+      this.inv[p][key]--;
+      this.points[p] += it.price;
+    }
+  }
+
+  useItem(p, key) {
+    if (p !== this.active || this.phase !== 'aim' || this.charging || !ITEMS[key]) return;
+    const t = this.tanks[p];
+    if (t.item === key) t.item = null;
+    else if (this.inv[p][key] > 0) t.item = key;
+  }
+
+  spawnTower() {
+    for (let tries = 0; tries < 25; tries++) {
+      const x = Math.round(200 + this.rnd() * (W - 400));
+      if (this.tanks.some((t) => !t.fell && Math.abs(t.x - x) < 120)) continue;
+      const y = this.terrain.groundBelow(x, 0);
+      if (y > H - 30 || y < TOWER_FIELD_H + 40) continue;
+      const tw = { id: ++this.towerId, x, y, left: TOWER_LIFE };
+      this.towers.push(tw);
+      this.events.push({ type: 'tower', x, y });
+      return;
+    }
+  }
+
+  updateTowers() {
+    const tr = this.terrain;
+    for (const tw of this.towers) {
+      if (!(tr.solid(tw.x, tw.y) || tr.solid(tw.x - 4, tw.y) || tr.solid(tw.x + 4, tw.y))) tw.y += 4;
+      else while (tr.solid(tw.x, tw.y - 1) && tw.y > 0) tw.y--;
+    }
+    const before = this.towers.length;
+    this.towers = this.towers.filter((tw) => tw.y < H + 20);
+    if (this.towers.length !== before) this.events.push({ type: 'towerGone' });
+  }
+
   step() {
     if (this.phase === 'over') return;
+    if (this.phase === 'shop') {
+      this.shopTimer -= DT;
+      if (this.shopTimer <= 0 || (this.ready[0] && this.ready[1])) {
+        this.shopTimer = 0;
+        this.phase = 'aim';
+        this.timer = TURN_TIME;
+        this.fireLock = true;
+        this.events.push({ type: 'shopEnd' });
+      }
+      return;
+    }
     for (let i = 0; i < this.tanks.length; i++) this.physics(this.tanks[i], i);
+    if (this.towers.length) this.updateTowers();
 
     if (this.phase === 'aim') {
       const t = this.tanks[this.active];
@@ -174,8 +252,17 @@ export class Sim {
         }
       }
     } else if (this.phase === 'flying') {
+      if (this.pending.length) {
+        for (const v of this.pending) v.delay -= DT;
+        const due = this.pending.filter((v) => v.delay <= 0);
+        this.pending = this.pending.filter((v) => v.delay > 0);
+        for (const v of due) {
+          const t = this.tanks[v.p];
+          if (!t.dead) this.launch(v.p, v.key, v.power, v.mul);
+        }
+      }
       this.updateProjectiles();
-      if (this.projectiles.length === 0) {
+      if (this.projectiles.length === 0 && this.pending.length === 0) {
         this.phase = 'settle';
         this.settle = 0.9;
       }
@@ -254,9 +341,27 @@ export class Sim {
     const t = this.tanks[i];
     const key = t.weapon === 1 && t.uses > 0 ? TANK_TYPES[t.type].special : 'normal';
     if (key !== 'normal') t.uses--;
-    const w = WEAPONS[key];
     const power = this.power;
     this.lastPower[i] = Math.round(power * 10) / 10;
+    let mul = 1;
+    let twice = false;
+    if (t.item && this.inv[i][t.item] > 0) {
+      this.inv[i][t.item]--;
+      if (t.item === 'amp') mul = 1.5;
+      if (t.item === 'double') twice = true;
+      this.events.push({ type: 'itemUsed', p: i, key: t.item, x: Math.round(t.x), y: t.y - 62 });
+    }
+    t.item = null;
+    this.launch(i, key, power, mul);
+    if (twice) this.pending.push({ delay: 0.45, p: i, key, power, mul });
+    this.charging = false;
+    this.phase = 'flying';
+    t.weapon = 0;
+  }
+
+  launch(i, key, power, mul) {
+    const t = this.tanks[i];
+    const w = WEAPONS[key];
     const speed = power * SPEED_PER_POWER;
     const base = t.face > 0 ? t.elev : 180 - t.elev;
     const r0 = (base * Math.PI) / 180;
@@ -267,13 +372,10 @@ export class Sim {
       const r = ((base + o) * Math.PI) / 180;
       this.projectiles.push({
         x: ox, y: oy, vx: Math.cos(r) * speed, vy: -Math.sin(r) * speed,
-        key, owner: i, age: 0, bounces: w.bounces || 0,
+        key, owner: i, age: 0, bounces: w.bounces || 0, mul, hitTowers: [],
       });
     }
     this.events.push({ type: 'fire', x: Math.round(ox), y: Math.round(oy), p: i, key });
-    this.charging = false;
-    this.phase = 'flying';
-    t.weapon = 0;
   }
 
   updateProjectiles() {
@@ -298,12 +400,23 @@ export class Sim {
           const dx = p.x - t.x;
           const dy = p.y - (t.y - 9);
           if (dx * dx + dy * dy < TANK_HIT_R * TANK_HIT_R) {
-            this.explode(p.x, p.y, p.key);
+            this.explode(p.x, p.y, p.key, p.mul);
             alive = false;
             break;
           }
         }
         if (!alive) break;
+        // 증폭 타워 통과
+        for (const tw of this.towers) {
+          if (p.hitTowers.includes(tw.id)) continue;
+          const dx = p.x - tw.x;
+          const dy = p.y - (tw.y - TOWER_FIELD_H);
+          if (dx * dx + dy * dy < TOWER_FIELD_R * TOWER_FIELD_R) {
+            p.hitTowers.push(tw.id);
+            p.mul *= 1.5;
+            this.events.push({ type: 'amped', x: Math.round(p.x), y: Math.round(p.y) });
+          }
+        }
         if (tr.solid(p.x, p.y)) {
           if (p.bounces > 0) {
             p.x -= p.vx * h;
@@ -317,7 +430,7 @@ export class Sim {
             p.bounces--;
             this.events.push({ type: 'bounce', x: Math.round(p.x), y: Math.round(p.y) });
           } else {
-            this.explode(p.x, p.y, p.key);
+            this.explode(p.x, p.y, p.key, p.mul);
             alive = false;
           }
         } else if (p.y > H + 60 || p.x < -600 || p.x > W + 600) {
@@ -329,22 +442,29 @@ export class Sim {
     this.projectiles = keep;
   }
 
-  explode(x, y, key) {
+  explode(x, y, key, mul = 1) {
     const w = WEAPONS[key];
     const cx = Math.round(x);
     const cy = Math.round(y);
     this.terrain.carve(cx, cy, w.radius);
-    this.events.push({ type: 'boom', x: cx, y: cy, r: w.radius });
+    this.events.push({ type: 'boom', x: cx, y: cy, r: w.radius, amp: mul > 1 ? 1 : 0 });
     this.tanks.forEach((t, i) => {
       if (t.dead) return;
       const d = Math.hypot(t.x - x, t.y - 9 - y);
       const reach = w.radius + 14;
       if (d >= reach) return;
-      const dmg = Math.round(w.dmg * (1 - 0.7 * Math.max(0, d - 6) / reach));
+      const dmg = Math.round(w.dmg * mul * (1 - 0.7 * Math.max(0, d - 6) / reach));
       t.hp = Math.max(0, t.hp - dmg);
-      this.events.push({ type: 'dmg', p: i, x: Math.round(t.x), y: t.y - 40, v: dmg });
+      this.events.push({ type: 'dmg', p: i, x: Math.round(t.x), y: t.y - 40, v: dmg, amp: mul > 1 ? 1 : 0 });
       if (t.hp <= 0) t.dead = true;
     });
+    // 폭발에 맞은 증폭 타워는 파괴
+    const keep = [];
+    for (const tw of this.towers) {
+      if (Math.hypot(tw.x - x, tw.y - 30 - y) < w.radius + 18) this.events.push({ type: 'towerBreak', x: tw.x, y: tw.y });
+      else keep.push(tw);
+    }
+    this.towers = keep;
   }
 
   checkWinner() {
@@ -362,6 +482,16 @@ export class Sim {
     const t = this.tanks[this.active];
     t.fuel = t.maxFuel;
     t.weapon = 0;
+    t.item = null;
+    this.tanks[1 - this.active].item = null;
+    // 증폭 타워 수명 / 랜덤 등장 (아이템전만)
+    if (this.towers.length) {
+      for (const tw of this.towers) tw.left--;
+      const before = this.towers.length;
+      this.towers = this.towers.filter((tw) => tw.left > 0);
+      if (this.towers.length !== before) this.events.push({ type: 'towerGone' });
+    }
+    if (this.mode === 'items' && this.turn >= 2 && this.towers.length === 0 && this.rnd() < 0.4) this.spawnTower();
     this.timer = TURN_TIME;
     this.power = 0;
     this.charging = false;
@@ -376,8 +506,14 @@ export class Sim {
   snapshot() {
     const r1 = (v) => Math.round(v * 10) / 10;
     return {
-      t: this.tanks.map((t) => [r1(t.x), t.y, t.face, r1(t.elev), t.hp, Math.round(t.fuel), Math.round(t.tilt * 100) / 100, t.dead ? 1 : 0, t.weapon, t.uses]),
-      p: this.projectiles.map((p) => [r1(p.x), r1(p.y)]),
+      t: this.tanks.map((t) => [r1(t.x), t.y, t.face, r1(t.elev), t.hp, Math.round(t.fuel), Math.round(t.tilt * 100) / 100, t.dead ? 1 : 0, t.weapon, t.uses, t.item === 'double' ? 1 : t.item === 'amp' ? 2 : 0]),
+      p: this.projectiles.map((p) => [r1(p.x), r1(p.y), p.mul > 1 ? 1 : 0]),
+      m: this.mode === 'items' ? 1 : 0,
+      inv: this.inv.map((v) => [v.double, v.amp]),
+      pts: this.points,
+      rd: this.ready.map((r) => (r ? 1 : 0)),
+      st: r1(Math.max(0, this.shopTimer)),
+      tw: this.towers.map((tw) => [tw.x, tw.y, tw.left]),
       a: this.active,
       ph: this.phase,
       tm: r1(Math.max(0, this.timer)),

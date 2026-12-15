@@ -234,7 +234,27 @@ export class Renderer {
         sfx.bounce();
         break;
       case 'dmg':
-        this.texts.push({ x: e.x, y: e.y, text: `-${e.v}`, color: '#fff36b', life: 1.6, max: 1.6, big: e.v >= 250 });
+        this.texts.push({ x: e.x, y: e.y, text: `-${e.v}`, color: e.amp ? '#f0abfc' : '#fff36b', life: 1.6, max: 1.6, big: e.v >= 250 || e.amp });
+        break;
+      case 'amped':
+        this.particles.push({ type: 'ring', x: e.x, y: e.y, r0: 6, r1: 46, life: 0.45, max: 0.45, color: '232,121,249' });
+        this.sparkle(e.x, e.y, 14);
+        this.texts.push({ x: e.x, y: e.y - 18, text: '증폭!', color: '#f0abfc', life: 1.1, max: 1.1, big: false });
+        sfx.amp();
+        break;
+      case 'tower':
+        this.sparkle(e.x, e.y - 60, 30);
+        this.particles.push({ type: 'ring', x: e.x, y: e.y - 60, r0: 10, r1: 90, life: 0.8, max: 0.8, color: '232,121,249' });
+        this.texts.push({ x: e.x, y: e.y - 110, text: '증폭 타워 등장!', color: '#f0abfc', life: 2.2, max: 2.2, big: true });
+        sfx.tower();
+        break;
+      case 'towerBreak':
+        this.sparkle(e.x, e.y - 40, 26);
+        for (let i = 0; i < 14; i++) this.particles.push({ type: 'dot', x: e.x, y: e.y - 30, vx: (Math.random() - 0.5) * 260, vy: -Math.random() * 260, g: 600, life: 1, max: 1, size: 3 + Math.random() * 3, color: Math.random() < 0.5 ? '#6b7280' : '#c084fc' });
+        this.texts.push({ x: e.x, y: e.y - 90, text: '타워 파괴', color: '#e5e7eb', life: 1.4, max: 1.4, big: false });
+        break;
+      case 'itemUsed':
+        this.texts.push({ x: e.x, y: e.y - 14, text: e.key === 'double' ? '더블!' : '증폭!', color: e.key === 'double' ? '#7dd3fc' : '#f0abfc', life: 1.3, max: 1.3, big: true });
         break;
       case 'fall':
         this.texts.push({ x: Math.max(60, Math.min(W - 60, e.x)), y: H - 60, text: '추락!', color: '#ff6b6b', life: 2, max: 2, big: true });
@@ -242,6 +262,59 @@ export class Renderer {
       default:
         break;
     }
+  }
+
+  sparkle(x, y, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 160;
+      this.particles.push({ type: 'dot', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 60, life: 0.5 + Math.random() * 0.5, max: 1, size: 2 + Math.random() * 3, color: Math.random() < 0.5 ? '#f0abfc' : '#c084fc' });
+    }
+  }
+
+  drawTower(c, tw) {
+    const [x, y, left] = tw;
+    const oy = y - 60;
+    const pulse = Math.sin(this.time * 4) * 0.5 + 0.5;
+    // 증폭 필드
+    c.save();
+    c.fillStyle = `rgba(217,70,239,${0.12 + pulse * 0.08})`;
+    c.beginPath();
+    c.arc(x, oy, 32, 0, Math.PI * 2);
+    c.fill();
+    c.setLineDash([5, 5]);
+    c.lineDashOffset = -this.time * 20;
+    c.strokeStyle = 'rgba(240,171,252,0.85)';
+    c.lineWidth = 2;
+    c.stroke();
+    c.restore();
+    // 기둥
+    c.fillStyle = '#4b5563';
+    c.beginPath();
+    c.moveTo(x - 10, y + 2); c.lineTo(x + 10, y + 2); c.lineTo(x + 5, oy + 10); c.lineTo(x - 5, oy + 10);
+    c.closePath();
+    c.fill();
+    c.fillStyle = '#374151';
+    c.fillRect(x - 13, y - 4, 26, 7);
+    c.fillStyle = '#a855f7';
+    c.fillRect(x - 2, oy + 14, 4, y - oy - 20);
+    // 구체
+    const g = c.createRadialGradient(x, oy, 2, x, oy, 18);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(0.35, '#f0abfc');
+    g.addColorStop(1, 'rgba(192,38,211,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(x, oy, 16 + pulse * 3, 0, Math.PI * 2);
+    c.fill();
+    // 남은 턴
+    c.font = '700 12px "Noto Sans KR", system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.lineWidth = 3;
+    c.strokeStyle = 'rgba(0,0,0,0.6)';
+    const label = `증폭 ×1.5 · ${left}턴`;
+    c.strokeText(label, x, oy - 40);
+    c.fillStyle = '#f5d0fe';
+    c.fillText(label, x, oy - 40);
   }
 
   explosion(x, y, r) {
@@ -288,18 +361,30 @@ export class Renderer {
     c.drawImage(this.tc, 0, 0);
     if (!snap) { c.restore(); return; }
 
+    // 증폭 타워
+    for (const tw of snap.tw || []) this.drawTower(c, tw);
+
     // 탱크
     snap.t.forEach((t, i) => this.drawTank(c, t, i, snap, opts));
 
     // 포탄 꼬리
     for (const p of snap.p) {
-      this.particles.push({ type: 'trail', x: p[0], y: p[1], vx: 0, vy: 0, g: 0, life: 0.45, max: 0.45, size: 3.5 });
+      this.particles.push({ type: 'trail', x: p[0], y: p[1], vx: 0, vy: 0, g: 0, life: 0.45, max: 0.45, size: p[2] ? 5 : 3.5, amp: p[2] });
     }
 
     this.updateParticles(c, dt);
 
     // 포탄
     for (const p of snap.p) {
+      if (p[2]) {
+        const g = c.createRadialGradient(p[0], p[1], 2, p[0], p[1], 14);
+        g.addColorStop(0, 'rgba(240,171,252,0.9)');
+        g.addColorStop(1, 'rgba(192,38,211,0)');
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(p[0], p[1], 14, 0, Math.PI * 2);
+        c.fill();
+      }
       c.fillStyle = '#111827';
       c.beginPath();
       c.arc(p[0], p[1], 5, 0, Math.PI * 2);
@@ -414,7 +499,7 @@ export class Renderer {
           c.fill();
           break;
         case 'ring':
-          c.strokeStyle = `rgba(255,220,150,${k * 0.9})`;
+          c.strokeStyle = `rgba(${p.color || '255,220,150'},${k * 0.9})`;
           c.lineWidth = 4 * k + 1;
           c.beginPath();
           c.arc(p.x, p.y, p.r1 - (p.r1 - p.r0) * k, 0, Math.PI * 2);
@@ -427,7 +512,7 @@ export class Renderer {
           c.fill();
           break;
         case 'trail':
-          c.fillStyle = `rgba(255,255,255,${k * 0.6})`;
+          c.fillStyle = p.amp ? `rgba(240,171,252,${k * 0.7})` : `rgba(255,255,255,${k * 0.6})`;
           c.beginPath();
           c.arc(p.x, p.y, p.size * k, 0, Math.PI * 2);
           c.fill();

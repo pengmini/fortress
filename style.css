@@ -168,6 +168,50 @@ input:focus { border-color: var(--accent); }
 .wp.selected { border-color: var(--accent); background: #3b2a0a; color: #fde68a; }
 .wp:disabled { opacity: .4; cursor: not-allowed; }
 
+.wp.it { min-width: 120px; }
+.wp.it.selected { border-color: #e879f9; background: #3b0f45; color: #f5d0fe; }
+#itemBtns.hidden { display: none; }
+
+/* 모드 선택 */
+.seg { display: flex; background: #0b1222; border: 1px solid var(--line); border-radius: 10px; padding: 4px; gap: 4px; }
+.seg button { flex: 1; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 700; font-size: 15px; }
+.seg button.on { background: linear-gradient(180deg, #f59e0b, #d97706); color: #1c1100; }
+.seg.locked button { cursor: default; }
+.mode-row { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.mode-row > span { color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.mode-row .seg { flex: 1; }
+
+/* 아이템 상점 */
+#shop { position: absolute; inset: 0; background: rgba(2,6,23,0.6); display: flex; align-items: center; justify-content: center; padding: 10px; }
+#shop.hidden { display: none; }
+.shop-card { background: var(--card); border: 1px solid #a855f7; border-radius: 16px; padding: 18px 22px; width: min(760px, 100%); max-height: 100%; overflow-y: auto; box-shadow: 0 0 40px rgba(168,85,247,0.35); }
+.shop-head { display: flex; align-items: center; justify-content: space-between; }
+.shop-head h2 { margin: 0; text-align: left; }
+.shop-timer { font-size: 26px; font-weight: 900; color: #f0abfc; }
+.shop-sub { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+.shop-sub b { color: var(--text); }
+.shop-cols { display: flex; gap: 12px; }
+.shop-col { flex: 1; background: #0b1222; border-radius: 12px; padding: 12px; border: 2px solid var(--line); }
+.shop-col.p0 { border-color: var(--p0); }
+.shop-col.p1 { border-color: var(--p1); }
+.shop-col .who { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; font-weight: 900; }
+.shop-col .pts { color: #fde047; font-size: 20px; }
+.shop-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; background: #111a2e; margin-bottom: 8px; }
+.shop-item .ic { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; flex: none; }
+.shop-item .ic.double { background: #0c4a6e; color: #7dd3fc; }
+.shop-item .ic.amp { background: #581c87; color: #f0abfc; }
+.shop-item .txt { flex: 1; min-width: 0; }
+.shop-item .nm { font-weight: 900; }
+.shop-item .nm small { color: #fde047; margin-left: 6px; font-size: 12px; }
+.shop-item .ds { font-size: 11px; color: var(--muted); }
+.shop-item .cnt { display: flex; align-items: center; gap: 6px; }
+.shop-item .cnt b { min-width: 18px; text-align: center; font-size: 17px; }
+.shop-item .cnt button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: #334155; color: #fff; font-size: 17px; font-weight: 900; }
+.shop-item .cnt button:disabled { opacity: .35; cursor: not-allowed; }
+.shop-col .btn { width: 100%; margin-top: 4px; }
+.shop-col .btn.done { background: #166534; border-color: #15803d; color: #dcfce7; }
+.shop-opp { text-align: center; color: var(--muted); font-size: 13px; margin-top: 10px; min-height: 18px; }
+
 #touchPad { display: none; gap: 6px; }
 #touchPad button {
   width: 52px; height: 52px; border-radius: 12px; border: 1px solid #374151; background: #1f2937; color: #fff;
@@ -190,6 +234,7 @@ input:focus { border-color: var(--accent); }
   #hudBottom { flex-wrap: wrap; gap: 8px; }
   .power { flex-basis: 260px; }
   .weapons { flex-direction: row; }
+  .wp.it { min-width: 0; }
   .wp { min-width: 0; }
 }
 @media (max-width: 520px) {
@@ -197,4 +242,5 @@ input:focus { border-color: var(--accent); }
   .logo { font-size: 34px; }
   .tank-card .tdesc { display: none; }
   .code { font-size: 36px; }
+  .shop-cols { flex-direction: column; }
 }
